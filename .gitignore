@@ -1,0 +1,17 @@
+# Local environment config (copy from config.env.example)
+config.env
+
+# Python / caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+
+# Experiment outputs & logs
+runs/
+*.log
+*.pt
+*.jsonl
+*.tsv
+*.lock

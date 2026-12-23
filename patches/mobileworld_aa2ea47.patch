@@ -1,0 +1,161 @@
+diff --git a/src/mobile_world/agents/implementations/mai_ui_agent.py b/src/mobile_world/agents/implementations/mai_ui_agent.py
+index 0368304..e631237 100644
+--- a/src/mobile_world/agents/implementations/mai_ui_agent.py
++++ b/src/mobile_world/agents/implementations/mai_ui_agent.py
+@@ -1,3 +1,4 @@
++import os
+ import json
+ import re
+ import traceback
+@@ -133,7 +134,7 @@ class MAIUINaivigationAgent(MCPAgent):
+         # Set default configuration
+         default_conf = {
+             "history_n": 3,
+-            "temperature": 0.0,
++            "temperature": float(os.environ.get("MW_AGENT_TEMPERATURE", 0.0)),
+             "top_k": -1,
+             "top_p": 1.0,
+             "max_tokens": 2048,
+diff --git a/src/mobile_world/core/api/env.py b/src/mobile_world/core/api/env.py
+index 8548ee9..3f71a2f 100644
+--- a/src/mobile_world/core/api/env.py
++++ b/src/mobile_world/core/api/env.py
+@@ -264,10 +264,7 @@ def launch_container(
+         name=config.name,
+         image=config.image,
+         port_mappings=[
+-            (config.backend_port, 6800),
+-            (config.viewer_port, 7860),
+-            (config.vnc_port, 5800),
+-            (config.adb_port, 5556),  # ADB port
++            (config.backend_port, 6800),  # only the backend; viewer, VNC and ADB stay unpublished
+         ],
+         env_vars=envs,
+         volumes=volumes,
+diff --git a/src/mobile_world/core/subcommands/env.py b/src/mobile_world/core/subcommands/env.py
+index efe9f86..c80d89c 100644
+--- a/src/mobile_world/core/subcommands/env.py
++++ b/src/mobile_world/core/subcommands/env.py
+@@ -534,9 +534,7 @@ def _launch_containers(args: argparse.Namespace) -> None:
+                 name=config.name,
+                 image=config.image,
+                 port_mappings=[
+-                    (config.backend_port, 6800),
+-                    (config.viewer_port, 7860),
+-                    (config.vnc_port, 5800),
++                    (config.backend_port, 6800),  # only the backend; viewer, VNC and ADB stay unpublished
+                 ],
+                 env_vars=envs,
+                 volumes=volumes,
+diff --git a/src/mobile_world/runtime/utils/docker.py b/src/mobile_world/runtime/utils/docker.py
+index eeba762..699222c 100644
+--- a/src/mobile_world/runtime/utils/docker.py
++++ b/src/mobile_world/runtime/utils/docker.py
+@@ -141,8 +141,14 @@ def build_run_command(
+     detach: bool = True,
+     privileged: bool = True,
+     remove: bool = True,
++    bind_host: str | None = None,
+ ) -> list[str]:
+-    """Construct a `docker run` command list with common flags."""
++    """Construct a `docker run` command list with common flags.
++
++    Ports are published on ``bind_host`` only (default: $MW_BIND_HOST, else 127.0.0.1), so the unauthenticated backend
++    is not reachable from other machines. Set MW_BIND_HOST=0.0.0.0 to expose them deliberately.
++    """
++    bind_host = bind_host or os.environ.get("MW_BIND_HOST", "127.0.0.1")
+     cmd: list[str] = [
+         "docker",
+         "run",
+@@ -154,7 +160,7 @@ def build_run_command(
+     cmd.extend(["--name", name])
+ 
+     for host_port, container_port in port_mappings or []:
+-        cmd.extend(["-p", f"{host_port}:{container_port}"])
++        cmd.extend(["-p", f"{bind_host}:{host_port}:{container_port}"])
+ 
+     for host_path, container_path in volumes or []:
+         cmd.extend(["-v", f"{host_path}:{container_path}"])
+diff --git a/src/mobile_world/tasks/definitions/mastodon/mastodon_reply.py b/src/mobile_world/tasks/definitions/mastodon/mastodon_reply.py
+index 0d4eeea..98a63f0 100644
+--- a/src/mobile_world/tasks/definitions/mastodon/mastodon_reply.py
++++ b/src/mobile_world/tasks/definitions/mastodon/mastodon_reply.py
+@@ -25,12 +25,34 @@ class MastodonReplyTask(BaseTask):
+     def initialize_task_hook(self, controller: AndroidController) -> bool:
+         try:
+             mastodon.start_mastodon_backend()
+-            return True
+         except Exception as e:
+             logger.error(f"Failed to start Mastodon backend: {e}")
+             return False
++        try:  # the user's latest toot before the agent acts, so a new post can be told apart from pre-existing ones
++            prev = mastodon.get_latest_toots_by_username(self.EXPECTED_USERNAME, limit=1)
++            self._baseline_toot_id = prev[0].get("id") if prev else None
++        except Exception as e:
++            logger.warning(f"Could not read baseline toot: {e}")
++            self._baseline_toot_id = None
++        return True
+ 
+     def is_successful(self, controller: AndroidController) -> float | tuple[float, str]:
++        score, reason = self._binary_check()
++        return score, f"{reason} | {self._partial_report()}"
++
++    def _partial_report(self) -> str:
++        """Partial progress (score unchanged): mean of posted-a-new-toot, replied-to-the-right-toot, right content."""
++        try:
++            toots = mastodon.get_latest_toots_by_username(self.EXPECTED_USERNAME, limit=1)
++        except Exception as e:
++            return f"partial=0.000 error={e}"
++        toot = toots[0] if toots else {}
++        new = int(bool(toot) and toot.get("id") != getattr(self, "_baseline_toot_id", None))
++        target = int(new and toot.get("in_reply_to_id") == self.EXPECTED_BEING_REPLIED_TOOT_ID)
++        content = int(new and self.EXPECTED_REPLY_CONTENT.lower() in (toot.get("text") or "").lower())
++        return f"partial={(new + target + content) / 3:.3f} new_toot={new} reply_target={target} content={content}"
++
++    def _binary_check(self) -> tuple[float, str]:
+         """
+         Check:
+         - The reply was posted to the expected toot
+@@ -62,7 +84,7 @@ class MastodonReplyTask(BaseTask):
+                 f"Reply content does not contain expected content: reply_content={reply_content} != expected_reply_content={self.EXPECTED_REPLY_CONTENT}",
+             )
+ 
+-        return 1.0
++        return 1.0, "success"
+ 
+     def tear_down(self, controller: AndroidController) -> bool:
+         super().tear_down(controller)
+diff --git a/src/mobile_world/tasks/definitions/native/set_alarm.py b/src/mobile_world/tasks/definitions/native/set_alarm.py
+index 481f666..a5cd84f 100644
+--- a/src/mobile_world/tasks/definitions/native/set_alarm.py
++++ b/src/mobile_world/tasks/definitions/native/set_alarm.py
+@@ -27,7 +27,29 @@ class SetAlarmTask(BaseTask):
+         self._check_is_initialized()
+ 
+         alarm_info = check_alarm_via_adb(controller, hour=8, minute=25)
++        score, reason = self._binary_check(alarm_info)
++        return score, f"{reason} | {self._partial_report(alarm_info)}"
+ 
++    @staticmethod
++    def _partial_report(alarm_info: dict | None) -> str:
++        """Every attribute the binary check looks at, so partial progress is visible (score itself is unchanged).
++
++        partial = mean of: time (alarm at 8:25 exists), enabled, days (fraction of the 7 weekday bits that match the
++        weekend mask), vibration off, ringtone beebeep. 0 when no 8:25 alarm exists.
++        """
++        if not alarm_info:
++            return "partial=0.000 time=0 enabled=0 days=0.000 vibration_off=0 ringtone=0"
++        days = alarm_info.get("daysofweek", 0)
++        days_ok = sum(((days >> b) & 1) == ((96 >> b) & 1) for b in range(7)) / 7
++        enabled = int(bool(alarm_info.get("enabled", False)))
++        vib_off = int(not alarm_info.get("vibrate", False))
++        ring = int("beebeep" in alarm_info.get("ringtone", "").lower())
++        partial = (1 + enabled + days_ok + vib_off + ring) / 5
++        return (f"partial={partial:.3f} time=1 enabled={enabled} days={days_ok:.3f} "
++                f"vibration_off={vib_off} ringtone={ring}")
++
++    @staticmethod
++    def _binary_check(alarm_info: dict | None) -> tuple[float, str]:
+         if not alarm_info:
+             logger.info("No alarm found at 8:25 AM")
+             return 0.0, "No alarm found at 8:25 AM"
