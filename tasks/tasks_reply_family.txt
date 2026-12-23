@@ -1,0 +1,4 @@
+# Train split (F01..F08):
+MastodonReplyF01Task,MastodonReplyF02Task,MastodonReplyF03Task,MastodonReplyF04Task,MastodonReplyF05Task,MastodonReplyF06Task,MastodonReplyF07Task,MastodonReplyF08Task
+# Test split (F09..F16):
+MastodonReplyF09Task,MastodonReplyF10Task,MastodonReplyF11Task,MastodonReplyF12Task,MastodonReplyF13Task,MastodonReplyF14Task,MastodonReplyF15Task,MastodonReplyF16Task

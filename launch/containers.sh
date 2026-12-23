@@ -25,8 +25,8 @@ case "$cmd" in
     interval=${2:-20}
     shift 2 || shift 1
     [ -n "$MW_CLI" ] || { echo "mw CLI not found (expected next to MW_PY=$MW_PY)" >&2; exit 1; }
-    echo "Launching $count MobileWorld container(s) on ${MW_BIND_HOST}:${BACKEND_BASE}+i (interval=${interval}s)..."
-    MW_BIND_HOST="$MW_BIND_HOST" "$MW_CLI" env run --count "$count" --launch-interval "$interval" "$@"
+    echo "Launching $count MobileWorld container(s) (${MW_CONTAINER_PREFIX}_i on ${MW_BIND_HOST}:${BACKEND_BASE}+i, interval=${interval}s)..."
+    MW_BIND_HOST="$MW_BIND_HOST" "$MW_CLI" env run --count "$count" --launch-interval "$interval" --name-prefix "$MW_CONTAINER_PREFIX" "$@"
     ;;
   check)
     first=${1:-0}
@@ -47,14 +47,14 @@ case "$cmd" in
     ;;
   list)
     if [ -n "$MW_CLI" ]; then
-      "$MW_CLI" env list "$@"
+      "$MW_CLI" env list --name-prefix "$MW_CONTAINER_PREFIX" "$@"
     else
-      docker ps --filter "name=mobile_world" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+      docker ps --filter "name=${MW_CONTAINER_PREFIX}" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
     fi
     ;;
   rm)
     [ -n "$MW_CLI" ] || { echo "mw CLI not found (expected next to MW_PY=$MW_PY)" >&2; exit 1; }
-    "$MW_CLI" env rm "$@"
+    "$MW_CLI" env rm --name-prefix "$MW_CONTAINER_PREFIX" "$@"
     ;;
   *)
     sed -n '2,11p' "$0"

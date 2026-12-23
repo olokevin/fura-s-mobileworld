@@ -20,8 +20,10 @@ MODEL = os.environ.get("MWT_MODEL", os.environ.get("MODEL", "Tongyi-MAI/MAI-UI-2
 SERVED_NAME = os.environ.get("SERVED_NAME", "MAI-UI-2B")
 UNLOGGED = os.environ.get("MWT_UNLOGGED", "")
 
-# MobileWorld containers publish their backend on 127.0.0.1:(BACKEND_BASE + i) only.
+# MobileWorld containers publish their backend on 127.0.0.1:(BACKEND_BASE + i) only
+# and are named "<CONTAINER_PREFIX>_<i>" (upstream MobileWorld default: mobile_world_env_0, ...).
 BACKEND_BASE = int(os.environ.get("BACKEND_BASE", "16800"))
+CONTAINER_PREFIX = os.environ.get("MW_CONTAINER_PREFIX", "mobile_world_env")
 
 
 def env_urls(first: int, count: int) -> list:
